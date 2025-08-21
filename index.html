@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chronos Explorer - Viagem no Tempo Imersiva</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --primary: #6d28d9;
+            --secondary: #8b5cf6;
+            --accent: #a78bfa;
+            --dark: #0f172a;
+            --light: #f8fafc;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: var(--dark); color: var(--light); min-height: 100vh; overflow-x: hidden; }
+        .app-container { display: grid; grid-template-rows: auto 1fr; min-height: 100vh; }
+        .main-content { display: grid; grid-template-columns: 1fr; gap: 1rem; padding: 1rem; }
+        @media (min-width: 1024px) { .main-content { grid-template-columns: minmax(300px, 350px) 1fr; } }
+        .control-panel { background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.1); backdrop-filter: blur(10px); border-radius: 12px; padding: 1.25rem; overflow-y: auto; }
+        .viewer-container { position: relative; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; overflow: hidden; min-height: 500px; }
+        .media-container { position: relative; width: 100%; height: 100%; }
+        .main-image { width: 100%; height: 100%; object-fit: cover; transition: opacity 0.5s, transform 0.15s ease; }
+        .fallback-content { display: none; position: absolute; inset: 0; padding: 1rem; text-align: center; background: rgba(15, 23, 42, 0.9); }
+        .panorama-controls { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); display: flex; gap: 0.5rem; z-index: 20; }
+        .panorama-btn { width: 40px; height: 40px; background: rgba(30, 41, 59, 0.8); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; }
+        .panorama-btn:hover { background: var(--accent); transform: scale(1.1); }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loading-spinner { width: 40px; height: 40px; border: 4px solid rgba(255, 255, 255, 0.1); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+        @media (max-width: 768px) { 
+            .control-panel { padding: 0.75rem; } 
+            .viewer-container { min-height: 300px; } 
+            .panorama-controls { bottom: 0.5rem; }
+            .main-content { grid-template-columns: 1fr; }
+        }
+        .portal-effect { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(109, 40, 217, 0.3) 0%, transparent 70%); opacity: 0; transition: opacity 0.5s; pointer-events: none; }
+        .portal-active { opacity: 1; }
+        .media-nav { position: absolute; top: 50%; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 0.5rem; transform: translateY(-50%); z-index: 15; }
+        .media-nav button { background: rgba(15,23,42,0.6); border: 1px solid rgba(255,255,255,0.18); width: 40px; height: 40px; border-radius: 9999px; display: grid; place-items: center; }
+        #map { width: 100%; height: 300px; border-radius: 8px; margin-top: 1rem; }
+        .input-wrapper { display: flex; gap: 0.5rem; }
+        .input-wrapper input { flex: 1; }
+    </style>
+</head>
+<body class="app-container">
+    <!-- Cabeçalho -->
+    <header class="bg-gradient-to-r from-purple-900 to-blue-900 py-4 px-6 shadow-lg">
+        <div class="container mx-auto flex justify-between items-center">
+            <h1 class="text-2xl md:text-3xl font-bold"><i class="fas fa-hourglass-half mr-2"></i>Chronos Explorer</h1>
+            <div class="flex items-center space-x-2">
+                <button id="help-btn" class="p-2 rounded-full hover:bg-white/10 transition" title="Ajuda"><i class="fas fa-question-circle text-lg"></i></button>
+                <button id="fullscreen-btn" class="p-2 rounded-full hover:bg-white/10 transition" title="Tela cheia"><i class="fas fa-expand text-lg"></i></button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="main-content">
+        <!-- Painel de Controle -->
+        <aside class="control-panel">
+            <div class="space-y-5">
+                <h2 class="text-xl font-bold flex items-center"><i class="fas fa-sliders-h mr-2"></i>Navegação Temporal</h2>
+
+                <!-- Seletor de Era -->
+                <div>
+                    <label class="block text-sm font-medium mb-1">Período Histórico</label>
+                    <select id="era-select" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                        <option value="all">Todas as Eras</option>
+                        <option value="ancient">Antiguidade (antes de 476)</option>
+                        <option value="medieval">Medieval (476-1453)</option>
+                        <option value="early-modern">Moderna (1453-1789)</option>
+                        <option value="late-modern">Contemporânea (1789-atual)</option>
+                        <option value="future">Futuro</option>
+                    </select>
+                </div>
+
+                <!-- Seletor de Região -->
+                <div>
+                    <label class="block text-sm font-medium mb-1">Região Geográfica</label>
+                    <select id="region-select" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                        <option value="all">Todo o Mundo</option>
+                        <option value="europe">Europa</option>
+                        <option value="asia">Ásia</option>
+                        <option value="africa">África</option>
+                        <option value="americas">Américas</option>
+                        <option value="oceania">Oceania</option>
+                        <option value="other">Outros</option>
+                    </select>
+                </div>
+
+                <!-- Linha do Tempo -->
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <label class="block text-sm font-medium">Ano de Destino</label>
+                        <span id="year-display" class="font-mono text-sm bg-slate-800 px-2 py-1 rounded">2023 D.C.</span>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        <button id="year-decrement" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg transition" title="-1 ano"><i class="fas fa-chevron-left"></i></button>
+                        <input type="range" id="year-slider" min="-3000" max="2100" value="2023" step="1" class="flex-1 h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+                        <button id="year-increment" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg transition" title="+1 ano"><i class="fas fa-chevron-right"></i></button>
+                    </div>
+                    <div class="flex justify-between text-xs text-slate-400 mt-1">
+                        <span>3.000 A.C.</span><span>Atual</span><span>2.100 D.C.</span>
+                    </div>
+                </div>
+
+                <!-- Localização -->
+                <div>
+                    <label class="block text-sm font-medium mb-1">Localização Específica</label>
+                    <div class="input-wrapper">
+                        <input type="text" id="location-input" placeholder="Ex: Roma, Egito, Lua..." class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                        <button id="location-search" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg transition"><i class="fas fa-search"></i></button>
+                    </div>
+                </div>
+                <div id="map" style="display: none;"></div>
+
+                <!-- Controles de Viagem -->
+                <div class="grid grid-cols-2 gap-3 pt-1">
+                    <button id="quick-travel-btn" class="bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded-lg font-medium transition flex items-center justify-center"><i class="fas fa-bolt mr-2"></i>Rápido</button>
+                    <button id="precise-travel-btn" class="bg-purple-600 hover:bg-purple-700 text-white py-2 px-4 rounded-lg font-medium transition flex items-center justify-center"><i class="fas fa-crosshairs mr-2"></i>Preciso</button>
+                    <button id="explore-btn" class="bg-amber-600 hover:bg-amber-700 text-white py-2 px-4 rounded-lg font-medium transition flex items-center justify-center"><i class="fas fa-binoculars mr-2"></i>Explorar</button>
+                    <button id="reality-btn" class="bg-pink-600 hover:bg-pink-700 text-white py-2 px-4 rounded-lg font-medium transition flex items-center justify-center col-span-2"><i class="fas fa-route mr-2"></i>Realidades Alternativas</button>
+                </div>
+
+                <!-- Lista de Eventos -->
+                <div class="pt-4 border-t border-slate-800">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="font-medium text-sm">Eventos Históricos</h3>
+                        <span id="events-count" class="text-xs bg-slate-800 rounded-full px-2 py-1">0 encontrados</span>
+                    </div>
+                    <div id="events-list" class="space-y-2 max-h-60 overflow-y-auto pr-2"></div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Visualizador -->
+        <section class="viewer-container" id="viewer">
+            <div id="portal-effect" class="portal-effect"></div>
+            <div id="media-container" class="media-container">
+                <img id="main-image" class="main-image" src="https://placehold.co/1600x900/0f172a/6d28d9?text=Chronos+Explorer" alt="Visualização do destino histórico" loading="lazy">
+                <div id="fallback-content" class="fallback-content">
+                    <div class="flex flex-col items-center justify-center h-full">
+                        <i class="fas fa-unlink text-4xl text-slate-500 mb-4"></i>
+                        <h3 class="text-xl font-bold mb-2">Conexão instável</h3>
+                        <p class="text-slate-400 mb-4">Não foi possível carregar a mídia deste período</p>
+                        <button id="retry-load" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg transition">Tentar novamente</button>
+                    </div>
+                </div>
+                <!-- Navegação de mídias -->
+                <div class="media-nav" style="display:none" id="media-nav">
+                    <button id="prev-media" title="Mídia anterior"><i class="fas fa-chevron-left"></i></button>
+                    <button id="next-media" title="Próxima mídia"><i class="fas fa-chevron-right"></i></button>
+                </div>
+            </div>
+
+            <!-- Controles do Panorama -->
+            <div class="panorama-controls" style="display: none;" id="panorama-controls">
+                <button id="pan-left" class="panorama-btn"><i class="fas fa-chevron-left"></i></button>
+                <button id="pan-right" class="panorama-btn"><i class="fas fa-chevron-right"></i></button>
+                <button id="pan-up" class="panorama-btn"><i class="fas fa-chevron-up"></i></button>
+                <button id="pan-down" class="panorama-btn"><i class="fas fa-chevron-down"></i></button>
+                <button id="exit-panorama" class="panorama-btn bg-red-600"><i class="fas fa-times"></i></button>
+            </div>
+
+            <!-- Informações do Destino -->
+            <div id="destination-info" class="absolute bottom-4 left-4 right-4 bg-slate-900/90 backdrop-blur-sm border border-slate-800 rounded-lg p-4 z-10">
+                <h2 id="destination-title" class="text-xl font-bold mb-1">Explorador Temporal</h2>
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p id="destination-year" class="text-sm font-mono text-purple-400">Ano: 2023 D.C.</p>
+                        <p id="destination-location" class="text-sm text-slate-300">Local: Terra</p>
+                        <p id="destination-description" class="text-sm mt-2 text-slate-400">Selecione um destino na barra lateral para começar sua jornada temporal.</p>
+                    </div>
+                    <div class="flex space-x-2">
+                        <button id="info-btn" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-full transition" title="Detalhes"><i class="fas fa-info-circle"></i></button>
+                        <button id="share-btn" class="p-2 bg-slate-800 hover:bg-slate-700 rounded-full transition" title="Compartilhar"><i class="fas fa-share-alt"></i></button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Loading Indicator -->
+            <div id="loading-indicator" class="absolute inset-0 flex items-center justify-center bg-black/50 z-30" style="display: none;">
+                <div class="text-center">
+                    <div class="loading-spinner mb-4"></div>
+                    <p class="text-slate-300">Criando portal temporal...</p>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Modal de Informações / Mensagens -->
+    <div id="info-modal" class="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 opacity-0 pointer-events-none transition-opacity">
+        <div class="bg-slate-900 border border-slate-700 rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <div class="p-5">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 id="info-modal-title" class="text-2xl font-bold">Informações do Destino</h2>
+                    <button id="close-info" class="p-2 rounded-full hover:bg-slate-800 transition"><i class="fas fa-times"></i></button>
+                </div>
+                <div id="info-content" class="space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <h3 class="font-medium text-sm text-slate-400 mb-1">Período Histórico</h3>
+                            <p id="info-era" class="font-mono">-</p>
+                        </div>
+                        <div>
+                            <h3 class="font-medium text-sm text-slate-400 mb-1">Localização Geográfica</h3>
+                            <p id="info-location" class="font-mono">-</p>
+                        </div>
+                        <div>
+                            <h3 class="font-medium text-sm text-slate-400 mb-1">Atualização</h3>
+                            <p id="info-updated" class="font-mono">-</p>
+                        </div>
+                    </div>
+                    <div id="map-modal" style="height: 200px; margin: 1rem 0; border-radius: 8px;"></div>
+                    <div>
+                        <h3 class="font-medium text-sm text-slate-400 mb-1">Descrição</h3>
+                        <p id="info-description" class="text-justify">Selecione um destino para visualizar informações detalhadas.</p>
+                    </div>
+                    <div id="info-buttons" class="pt-4 flex flex-wrap gap-2 hidden">
+                        <a id="wiki-link" href="#" target="_blank" class="inline-flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm transition"><i class="fab fa-wikipedia-w mr-2"></i> Wikipedia</a>
+                        <a id="map-link" href="#" target="_blank" class="inline-flex items-center px-3 py-1.5 bg-green-600 hover:bg-green-700 rounded-lg text-sm transition"><i class="fas fa-map-marked-alt mr-2"></i> Ver no Mapa</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Base de dados de eventos históricos
+        const historicalEvents = [
+            { 
+                id: 1, 
+                year: -2500, 
+                title: "Construção de Gizé", 
+                location: "Egito", 
+                description: "A Grande Pirâmide de Gizé é construída como tumba para o faraó Khufu (Quéops). Uma das sete maravilhas do mundo antigo e a única que ainda existe.", 
+                region: "africa", 
+                era: "ancient", 
+                panorama: false, 
+                geo: { lat: 29.9792, lng: 31.1342 }, 
+                media: [ 
+                    { type: "image", url: "https://placehold.co/1600x900?text=Grande+Pir%C3%A2mide+de+Giz%C3%A9+ao+p%C3%B4r+do+sol", alt: "Grande Pirâmide de Gizé ao pôr do sol no planalto de Gizé, Egito, com o deserto ao redor e o céu alaranjado" }, 
+                    { type: "image", url: "https://placehold.co/1600x900?text=Vista+a%C3%A9rea+das+pir%C3%A2mides+de+Giz%C3%A9", alt: "Vista aérea das três pirâmides de Gizé com a Esfinge em primeiro plano, mostrando a disposição dos monumentos no planalto" } 
+                ], 
+                wiki: "https://pt.wikipedia.org/wiki/Pir%C3%A2mides_de_Giz%C3%A9" 
+            },
+            { 
+                id: 2, 
+                year: -480, 
+                title: "Batalha das Termópilas", 
+                location: "Grécia", 
+                description: "Os 300 espartanos liderados por Leonidas enfrentam o imenso exército persa de Xerxes I, atrasando seu avanço na Grécia.", 
+                region: "europe", 
+                era: "ancient", 
+                panorama: false, 
+                geo: { lat: 38.7966, lng: 22.5367 }, 
+                media: [ 
+                    { type: "image", url: "https://placehold.co/1600x900?text=Batalha+das+Term%C3%B3pilas", alt: "Representação artística da Batalha das Termópilas mostra espartanos defendendo o desfiladeiro contra os persas" }, 
+                    { type: "image", url: "https://placehold.co/1600x900?text=Desfiladeiro+das+Term%C3%B3pilas", alt: "Vista moderna do desfiladeiro das Termópilas mostrando a paisagem estreita entre as montanhas e o mar" } 
+                ], 
+                wiki: "https://pt.wikipedia.org/wiki/Batalha_das_Term%C3%B3pilas" 
+            },
+            { 
+                id: 3, 
+                year: 79, 
+                title: "Erupção do Vesúvio", 
+                location: "Pompéia, Itália", 
+                description: "A erupção do vulcão Vesúvio destruiu as cidades romanas de Pompéia e Herculano, preservando-as sob cinzas vulcânicas.", 
+                region: "europe", 
+                era: "ancient", 
+                panorama: true, 
+                geo: { lat: 40.75, lng: 14.4833 }, 
+                media: [ 
+                    { type: "image", url: "https://placehold.co/1600x900?text=Pomp%C3%A9ia+destrui%C3%A7%C3%A3o", alt: "Ruínas da cidade de Pompéia com o vulcão Vesúvio ao fundo, mostrando a extensão da destruição" }, 
+                    { type: "panorama", url: "https://placehold.co/1600x900?text=Panorama+de+Pomp%C3%A9ia", alt: "Vista panorâmica 360° das ruínas escavadas de Pompéia, mostrando as ruas e edifícios preservados" } 
+                ], 
+                wiki: "https://pt.wikipedia.org/wiki/Erup%C3%A7%C3%A3o_do_Ves%C3%BAvio_em_79" 
+            }
+        ];
+
+        // Mapa Leaflet
+        let map, mapModal, marker;
+        
+        // Estado da aplicação
+        let appState = { 
+            currentYear: 2023, 
+            currentLocation: '', 
+            currentEvent: null, 
+            mediaIndex: 0, 
+            panoramaActive: false, 
+            panoramaAngle: { x: 0, y: 0 },
+            mapInitialized: false,
+            mapModalInitialized: false 
+        };
+
+        // Elementos DOM
+        const dom = {
+            yearSlider: document.getElementById('year-slider'),
+            yearDisplay: document.getElementById('year-display'),
+            locationInput: document.getElementById('location-input'),
+            locationSearch: document.getElementById('location-search'),
+            mainImage: document.getElementById('main-image'),
+            mediaContainer: document.getElementById('media-container'),
+            fallbackContent: document.getElementById('fallback-content'),
+            eventsList: document.getElementById('events-list'),
+            destinationTitle: document.getElementById('destination-title'),
+            destinationYear: document.getElementById('destination-year'),
+            destinationLocation: document.getElementById('destination-location'),
+            destinationDescription: document.getElementById('destination-description'),
+            portalEffect: document.getElementById('portal-effect'),
+            panoramaControls: document.getElementById('panorama-controls'),
+            loadingIndicator: document.getElementById('loading-indicator'),
+            infoModal: document.getElementById('info-modal'),
+            infoContent: document.getElementById('info-content'),
+            infoButtons: document.getElementById('info-buttons'),
+            mediaNav: document.getElementById('media-nav'),
+            viewer: document.getElementById('viewer'),
+            mapContainer: document.getElementById('map'),
+            mapModalContainer: document.getElementById('map-modal')
+        };
+
+        // Inicialização
+        document.addEventListener('DOMContentLoaded', function() {
+            initEventListeners();
+            renderEventsList();
+            updateYearDisplay(2023);
+            initMap();
+        });
+
+        // Mapa Leaflet
+        function initMap() {
+            if (!appState.mapInitialized) {
+                map = L.map(dom.mapContainer).setView([0, 0], 2);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                }).addTo(map);
+                marker = L.marker([0, 0]).addTo(map)
+                    .bindPopup('Localização selecionada');
+                dom.mapContainer.style.display = 'none';
+                appState.mapInitialized = true;
+            }
+        }
+
+        function initMapModal() {
+            if (!appState.mapModalInitialized) {
+                mapModal = L.map(dom.mapModalContainer).setView([0, 0], 2);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                }).addTo(mapModal);
+                appState.mapModalInitialized = true;
+            }
+        }
+
+        // Listeners
+        function initEventListeners() {
+            // Controles de tempo
+            dom.yearSlider.addEventListener('input', function() { updateYearDisplay(parseInt(this.value)); });
+            document.getElementById('year-increment').addEventListener('click', function() { dom.yearSlider.value = parseInt(dom.yearSlider.value) + 1; updateYearDisplay(parseInt(dom.yearSlider.value)); });
+            document.getElementById('year-decrement').addEventListener('click', function() { dom.yearSlider.value = parseInt(dom.yearSlider.value) - 1; updateYearDisplay(parseInt(dom.yearSlider.value)); });
+
+            // Filtros
+            document.getElementById('era-select').addEventListener('change', renderEventsList);
+            document.getElementById('region-select').addEventListener('change', renderEventsList);
+
+            // Busca por localização
+            dom.locationSearch.addEventListener('click', searchLocation);
+            dom.locationInput.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') searchLocation();
+            });
+
+            // Botões de viagem
+            document.getElementById('quick-travel-btn').addEventListener('click', quickTravel);
+            document.getElementById('precise-travel-btn').addEventListener('click', preciseTravel);
+            document.getElementById('explore-btn').addEventListener('click', exploreMode);
+            document.getElementById('reality-btn').addEventListener('click', showRealities);
+
+            // Controles do panorama
+            document.getElementById('pan-left').addEventListener('click', () => panImage('left'));
+            document.getElementById('pan-right').addEventListener('click', () => panImage('right'));
+            document.getElementById('pan-up').addEventListener('click', () => panImage('up'));
+            document.getElementById('pan-down').addEventListener('click', () => panImage('down'));
+            document.getElementById('exit-panorama').addEventListener('click', exitPanorama);
+
+            // Navegação de mídias
+            document.getElementById('prev-media').addEventListener('click', prevMedia);
+            document.getElementById('next-media').addEventListener('click', nextMedia);
+
+            // Botões de informação/ajuda
+            document.getElementById('info-btn').addEventListener('click', showInfoModal);
+            document.getElementById('close-info').addEventListener('click', hideInfoModal);
+            document.getElementById('help-btn').addEventListener('click', showHelp);
+            document.getElementById('retry-load').addEventListener('click', retryLoad);
+            document.getElementById('fullscreen-btn').addEventListener('click', toggleFullscreen);
+
+            // Compartilhar (simples)
+            document.getElementById('share-btn').addEventListener('click', () => {
+                const text = appState.currentEvent ? `${appState.currentEvent.title} — ${appState.currentEvent.location} (${appState.currentEvent.year < 0 ? Math.abs(appState.currentEvent.year)+" A.C." : appState.currentEvent.year+" D.C."})` : 'Chronos Explorer';
+                navigator.clipboard?.writeText(text);
+                toast('Link copiado para a área de transferência.');
+            });
+
+            // Responsividade
+            window.addEventListener('resize', handleResize);
+        }
+
+        // Busca por localização usando OpenStreetMap Nominatim API
+        async function searchLocation() {
+            const location = dom.locationInput.value.trim();
+            if (!location) {
+                toast('Por favor, insira uma localização.');
+                return;
+            }
+            
+            try {
+                showLoading();
+                const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(location)}`);
+                const data = await response.json();
+                
+                if (data.length === 0) {
+                    toast('Localização não encontrada.');
+                    return;
+                }
+                
+                const firstResult = data[0];
+                const lat = parseFloat(firstResult.lat);
+                const lon = parseFloat(firstResult.lon);
+                
+                // Atualizar o mapa
+                dom.mapContainer.style.display = 'block';
+                map.setView([lat, lon], 12);
+                marker.setLatLng([lat, lon])
+                    .bindPopup(`<b>${firstResult.display_name}</b>`)
+                    .openPopup();
+                
+                // Armazenar os dados para uso posterior
+                appState.searchedLocation = {
+                    name: firstResult.display_name,
+                    lat,
+                    lon,
+                    type: firstResult.type
+                };
+                
+                // Sugerir viagem rápida
+                setTimeout(() => {
+                    toast('Localização encontrada. Clique em "Rápido" para viajar.');
+                }, 500);
+                
+            } catch (error) {
+                console.error('Erro na busca:', error);
+                toast('Erro ao buscar localização. Tente novamente.');
+            } finally {
+                hideLoading();
+            }
+        }
+
+        // Atualizar exibição do ano
+        function updateYearDisplay(year) {
+            appState.currentYear = year;
+            dom.yearDisplay.textContent = year < 0 ? `${Math.abs(year)} A.C.` : `${year} D.C.`;
+        }
+
+        // Renderizar lista de eventos com filtros
+        function renderEventsList() {
+            const eraFilter = document.getElementById('era-select').value;
+            const regionFilter = document.getElementById('region-select').value;
+            let filteredEvents = historicalEvents.slice();
+            if (eraFilter !== 'all') filteredEvents = filteredEvents.filter(event => event.era === eraFilter);
+            if (regionFilter !== 'all') filteredEvents = filteredEvents.filter(event => event.region === regionFilter);
+            filteredEvents.sort((a, b) => a.year - b.year);
+            document.getElementById('events-count').textContent = `${filteredEvents.length} encontrados`;
+            dom.eventsList.innerHTML = '';
+            filteredEvents.forEach(event => {
+                const eventEl = document.createElement('div');
+                eventEl.className = 'p-3 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer transition';
+                eventEl.innerHTML = `<h4 class="font-medium">${event.title}</h4><p class="text-xs text-slate-400">${formatYear(event.year)}, ${event.location}</p>`;
+                eventEl.addEventListener('click', () => selectEvent(event));
+                dom.eventsList.appendChild(eventEl);
+            });
+        }
+
+        function formatYear(y){ return `${Math.abs(y)} ${y<0?'A.C.':'D.C.'}`; }
+
+        // Selecionar um evento
+        function selectEvent(event) {
+            appState.currentEvent = event;
+            appState.currentYear = event.year;
+            appState.currentLocation = event.location;
+            appState.mediaIndex = 0;
+            dom.yearSlider.value = event.year;
+            updateYearDisplay(event.year);
+            dom.locationInput.value = event.location;
+            dom.destinationTitle.textContent = event.title;
+            dom.destinationYear.textContent = `Ano: ${formatYear(event.year)}`;
+            dom.destinationLocation.textContent = `Local: ${event.location}`;
+            dom.destinationDescription.textContent = event.description;
+            
+            // Atualizar o mapa se existir coordenadas
+            if (event.geo) {
+                dom.mapContainer.style.display = 'block';
+                map.setView([event.geo.lat, event.geo.lng], 8);
+                marker.setLatLng([event.geo.lat, event.geo.lng])
+                    .bindPopup(`<b>${event.title}</b><br>${event.location} (${formatYear(event.year)})`)
+                    .openPopup();
+            } else {
+                dom.mapContainer.style.display = 'none';
+            }
+            
+            travelToDestination();
+        }
+
+        // Efeito/Carregamento
+        function showLoading(){ dom.loadingIndicator.style.display = 'flex'; }
+        function hideLoading(){ dom.loadingIndicator.style.display = 'none'; }
+
+        // Viagem para destino selecionado
+        function travelToDestination() {
+            showLoading();
+            dom.portalEffect.classList.add('portal-active');
+            setTimeout(() => {
+                loadEventMedia();
+                dom.portalEffect.classList.remove('portal-active');
+                hideLoading();
+            }, 800);
+        }
+
+        // Carregar mídia do evento
+        function loadEventMedia() {
+            if (!appState.currentEvent) return;
+            const media = appState.currentEvent.media[appState.mediaIndex];
+            if (!media) return;
+            dom.mediaNav.style.display = appState.currentEvent.media.length > 1 ? 'flex' : 'none';
+            const img = new Image();
+            img.src = media.url;
+            img.alt = media.alt || '';
+            img.onload = () => { dom.mainImage.style.opacity = 0; requestAnimationFrame(()=>{ dom.mainImage.src = img.src; dom.mainImage.alt = img.alt; dom.mainImage.style.opacity = 1; dom.fallbackContent.style.display = 'none'; }); };
+            img.onerror = showFallback;
+            // se panorama ativo, desativa para evitar transform herdado
+            exitPanorama(false);
+        }
+
+        // Navegação de mídias
+        function nextMedia(){ if(!appState.currentEvent) return; appState.mediaIndex = (appState.mediaIndex + 1) % appState.currentEvent.media.length; loadEventMedia(); }
+        function prevMedia(){ if(!appState.currentEvent) return; appState.mediaIndex = (appState.mediaIndex - 1 + appState.currentEvent.media.length) % appState.currentEvent.media.length; loadEventMedia(); }
+
+        // Modo de exploração 360°
+        function exploreMode() {
+            if (!appState.currentEvent) { showModal('Explorar', 'Selecione um evento que possua panorama.'); return; }
+            if (!appState.currentEvent.panorama) { showModal('Sem panorama', 'Este evento não possui uma mídia panorâmica.'); return; }
+            const panorama = appState.currentEvent.media.find(m => m.type === 'panorama');
+            if (!panorama) { showModal('Sem panorama', 'Não há arquivo panorâmico disponível.'); return; }
+            appState.panoramaActive = true;
+            dom.mainImage.src = panorama.url;
+            dom.mainImage.alt = panorama.alt || '';
+            dom.panoramaControls.style.display = 'flex';
+        }
+
+        // Navegação do panorama (simples)
+        function panImage(direction) {
+            if (!appState.panoramaActive) return;
+            const step = 10;
+            if (direction === 'left') appState.panoramaAngle.x -= step;
+            if (direction === 'right') appState.panoramaAngle.x += step;
+            if (direction === 'up') appState.panoramaAngle.y -= step;
+            if (direction === 'down') appState.panoramaAngle.y += step;
+            dom.mainImage.style.transform = `translate(${appState.panoramaAngle.x}px, ${appState.panoramaAngle.y}px)`;
+        }
+
+        // Sair do modo panorama
+        function exitPanorama(reload = true) {
+            appState.panoramaActive = false;
+            dom.panoramaControls.style.display = 'none';
+            appState.panoramaAngle = { x: 0, y: 0 };
+            dom.mainImage.style.transform = '';
+            if (reload && appState.currentEvent) loadEventMedia();
+        }
+
+        // Viagem rápida (apenas ano + localização)
+        function quickTravel() {
+            const year = parseInt(dom.yearSlider.value);
+            const location = dom.locationInput.value.trim();
+            if (!location) { showModal('Aviso', 'Por favor, especifique uma localização para viajar.'); return; }
+            updateYearDisplay(year);
+            appState.currentYear = year;
+            appState.currentLocation = location;
+            const matchingEvent = historicalEvents.find(event => event.year === year && event.location.toLowerCase().includes(location.toLowerCase()));
+            if (matchingEvent) { 
+                selectEvent(matchingEvent); 
+            }
+            else if (appState.searchedLocation) {
+                // Criar um evento genérico com a localização pesquisada
+                const { name, lat, lon } = appState.searchedLocation;
+                const genericEvent = { 
+                    id: 0, 
+                    year, 
+                    title: `${name} (${formatYear(year)})`, 
+                    location: name, 
+                    description: `Você viajou para ${name} no ano ${formatYear(year)}.`, 
+                    region: getRegionByCoordinates(lat, lon), 
+                    era: getEraByYear(year), 
+                    panorama: false, 
+                    geo: { lat, lng: lon },
+                    media: [ 
+                        { 
+                            type: 'image', 
+                            url: `https://placehold.co/1600x900?text=${encodeURIComponent(name)}+(${formatYear(year)})`, 
+                            alt: `Representação de ${name} no ano ${year}` 
+                        } 
+                    ] 
+                };
+                selectEvent(genericEvent);
+            }
+            else {
+                const genericEvent = { 
+                    id: 0, 
+                    year, 
+                    title: `Viagem para ${location}`, 
+                    location, 
+                    description: `Você viajou para ${location} no ano ${formatYear(year)}.`, 
+                    region: 'other', 
+                    era: getEraByYear(year), 
+                    panorama: false, 
+                    media: [ 
+                        { 
+                            type: 'image', 
+                            url: `https://placehold.co/1600x900?text=${encodeURIComponent(location)}+(${formatYear(year)})`, 
+                            alt: `Representação de ${location} no ano ${year}` 
+                        } 
+                    ] 
+                };
+                selectEvent(genericEvent);
+            }
+        }
+
+        // Determinar era com base no ano
+        function getEraByYear(year) {
+            if (year < 476) return 'ancient';
+            if (year < 1453) return 'medieval';
+            if (year < 1789) return 'early-modern';
+            return 'late-modern';
+        }
+
+        // Determinar região aproximada pelas coordenadas
+        function getRegionByCoordinates(lat, lng) {
+            // Europa
+            if (lng > -25 && lng < 40 && lat > 35 && lat < 70) return 'europe';
+            // Ásia
+            if ((lng > 35 && lng < 180 && lat > 10 && lat < 70) || (lng > 60 && lng < 110 && lat > 0 && lat < 35)) return 'asia';
+            // África
+            if (lat > -35 && lat < 35 && lng > -20 && lng < 50) return 'africa';
+            // Américas
+            if (lng < -30 && lng > -180 || lng > 160 && lat > -55) return 'americas';
+            // Oceania
+            if (lat < 0 && lat > -50 && lng > 110 && lng < 180) return 'oceania';
+            return 'other';
+        }
+
+        // Viagem precisa (usa mapa)
+        function preciseTravel() { 
+            dom.mapContainer.style.display = dom.mapContainer.style.display === 'none' ? 'block' : 'none';
+            if (dom.mapContainer.style.display === 'block' && appState.currentEvent?.geo) {
+                map.setView([appState.currentEvent.geo.lat, appState.currentEvent.geo.lng], 8);
+            }
+        }
+
+        // Realidades alternativas (placeholder)
+        function showRealities() { showModal('Realidades Alternativas', 'Em desenvolvimento: Explore linhas do tempo alternativas onde eventos históricos ocorreram de forma diferente.'); }
+
+        // Fallback
+        function showFallback(){ dom.fallbackContent.style.display = 'block'; }
+        function retryLoad(){ dom.fallbackContent.style.display = 'none'; loadEventMedia(); }
+
+        // Modal de informação
+        function showInfoModal() {
+            if (!appState.currentEvent) { showModal('Sem destino', 'Selecione um evento para ver detalhes.'); return; }
+            const event = appState.currentEvent;
+            document.getElementById('info-modal-title').textContent = 'Informações do Destino';
+            document.getElementById('info-era').textContent = document.getElementById('era-select').options[document.getElementById('era-select').selectedIndex].text;
+            document.getElementById('info-location').textContent = event.location;
+            document.getElementById('info-updated').textContent = new Date().toLocaleDateString();
+            document.getElementById('info-description').textContent = event.description;
+            
+            // Inicializar mapa modal se necessário
+            initMapModal();
+            
+            // Centralizar mapa no evento
+            if (event.geo) {
+                mapModal.setView([event.geo.lat, event.geo.lng], 8);
+                L.marker([event.geo.lat, event.geo.lng], {icon: L.divIcon({className: 'map-marker', html: '<i class="fas fa-map-marker-alt text-2xl text-red-500"></i>'})})
+                    .addTo(mapModal)
+                    .bindPopup(`<b>${event.title}</b><br>${event.location} (${formatYear(event.year)})`)
+                    .openPopup();
+            }
+            
+            // Links
+            dom.infoButtons.classList.remove('hidden');
+            const wikiLink = document.getElementById('wiki-link');
+            const mapLink = document.getElementById('map-link');
+            if (event.wiki) { wikiLink.href = event.wiki; wikiLink.classList.remove('hidden'); } else { wikiLink.classList.add('hidden'); }
+            if (event.geo) { mapLink.href = `https://www.google.com/maps?q=${event.geo.lat},${event.geo.lng}`; mapLink.classList.remove('hidden'); } else { mapLink.classList.add('hidden'); }
+            dom.infoModal.classList.remove('opacity-0', 'pointer-events-none');
+        }
+        
+        function hideInfoModal(){ 
+            dom.infoModal.classList.add('opacity-0', 'pointer-events-none');
+            // Limpar mapa modal para evitar sobreposição
+            if (mapModal) {
+                mapModal.eachLayer(layer => {
+                    if (layer instanceof L.Marker) {
+                        mapModal.removeLayer(layer);
+                    }
+                });
+            }
+        }
+
+        // Modal genérico (usa o mesmo modal)
+        function showModal(title, message){
+            document.getElementById('info-modal-title').textContent = title;
+            document.getElementById('info-era').textContent = '-';
+            document.getElementById('info-location').textContent = '-';
+            document.getElementById('info-updated').textContent = new Date().toLocaleDateString();
+            document.getElementById('info-description').textContent = message;
+            dom.infoButtons.classList.add('hidden');
+            dom.infoModal.classList.remove('opacity-0', 'pointer-events-none');
+        }
+
+        // Ajuda
+        function showHelp(){ 
+            showModal('Ajuda', `
+                <div class="space-y-3">
+                    <p><strong>1. Navegação Temporal</strong>: Use a barra deslizante ou os botões de ano para selecionar um período histórico.</p>
+                    <p><strong>2. Filtros</strong>: Selecione um período e região para filtrar os eventos.</p>
+                    <p><strong>3. Pesquisa por Localização</strong>: Digite um local e clique no botão de busca para encontrar em um mapa.</p>
+                    <p><strong>4. Viagem Rápida</strong>: Após selecionar ano e local, clique em "Rápido" para viajar.</p>
+                    <p><strong>5. Viagem Preciso</strong>: Mostra/oculta o mapa para seleção exata de localização.</p>
+                    <p><strong>6. Explorar</strong>: Quando disponível, ativa o modo panorâmico para vistas 360°.</p>
+                    <p><strong>7. Eventos</strong>: Clique em qualquer evento para viajar no tempo.</p>
+                </div>
+            `); 
+        }
+
+        // Tela cheia
+        function toggleFullscreen(){
+            const el = dom.viewer;
+            if (!document.fullscreenElement) { el.requestFullscreen?.(); }
+            else { document.exitFullscreen?.(); }
+        }
+
+        // Toast simples
+        function toast(msg){
+            const t = document.createElement('div');
+            t.textContent = msg;
+            t.className = 'fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-800 border border-slate-700 text-sm px-3 py-2 rounded-lg shadow z-50 animate-fade-in-up';
+            document.body.appendChild(t);
+            setTimeout(()=>{ t.remove(); }, 3000);
+        }
+
+        // Manipulação de redimensionamento
+        function handleResize() {
+            if (map && dom.mapContainer.style.display !== 'none') {
+                map.invalidateSize();
+            }
+            if (mapModal && dom.infoModal.classList.contains('opacity-100')) {
+                mapModal.invalidateSize();
+            }
+        }
+    </script>
+</body>
+</html>
